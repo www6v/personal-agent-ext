@@ -1,0 +1,22 @@
+# 一个 origin 同时承载 workspace 和本地 identity portal：
+#   /connect、/api/handoff/*、/people、/healthz -> portal
+#   其余 -> OpenMausBot（8799）
+# 证书由 ./gen-certs.sh 生成为本地 CA 签发的 localhost 证书。
+https://localhost:{$OMB_HOSTED_HTTPS_PORT:18443} {
+	tls /certs/portal.fullchain.crt /certs/portal.key
+
+	encode zstd gzip
+
+	@portal path /connect /api/handoff/* /people /healthz
+	handle @portal {
+		reverse_proxy 127.0.0.1:3000
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:8799 {
+			header_up X-Forwarded-Proto https
+			header_up -Accept-Encoding
+			flush_interval -1
+		}
+	}
+}
