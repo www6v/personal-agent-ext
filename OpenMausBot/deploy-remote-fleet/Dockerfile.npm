@@ -1,0 +1,61 @@
+# OpenMausBot 工作区镜像（npm 包版）。
+#
+# 与 deploy-local-fleet 在宿主机上直接跑 openmausbot@<版本> 等价，只是把同一个
+# npm 包打进容器：官方 ghcr 镜像在部分网络下拉不下来（或不想拉 3 GiB 的 Chrome
+# 运行时时）可以用它。包含：Node 24、openmausbot CLI、常用命令行工具、tini、
+# 以及一个非 root 的 maus 用户（HOME=/data）。
+#
+#   docker build -f Dockerfile.npm -t openmausbot-fleet:0.1.199 \
+#     --build-arg OMB_VERSION=0.1.199 \
+#     --build-arg APT_MIRROR=mirrors.tencent.com \
+#     --build-arg NPM_REGISTRY=https://registry.npmmirror.com .
+FROM node:24-bookworm-slim
+
+ARG OMB_VERSION=0.1.199
+# 可选：打进镜像的引擎 CLI（空格分隔的 npm 包）
+ARG OMB_ENGINES=""
+# 可选：apt 镜像加速（例如 mirrors.tencent.com、mirrors.aliyun.com）
+ARG APT_MIRROR=""
+# 可选：npm registry（例如 https://registry.npmmirror.com）；留空用 npm 默认
+ARG NPM_REGISTRY=""
+
+RUN set -eux; \
+    if [ -n "$APT_MIRROR" ]; then \
+      if [ -f /etc/apt/sources.list.d/debian.sources ]; then \
+        sed -i "s|deb.debian.org|$APT_MIRROR|g; s|security.debian.org|$APT_MIRROR|g" /etc/apt/sources.list.d/debian.sources; \
+      fi; \
+      if [ -f /etc/apt/sources.list ]; then \
+        sed -i "s|deb.debian.org|$APT_MIRROR|g; s|security.debian.org|$APT_MIRROR|g" /etc/apt/sources.list; \
+      fi; \
+    fi; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+      ca-certificates curl git openssh-client tini jq ripgrep fd-find \
+      sqlite3 zstd xz-utils zip unzip file less procps; \
+    ln -sf /usr/bin/fdfind /usr/local/bin/fd; \
+    rm -rf /var/lib/apt/lists/*
+
+RUN set -eux; \
+    if [ -n "$NPM_REGISTRY" ]; then npm config set registry "$NPM_REGISTRY"; fi; \
+    npm install -g "openmausbot@${OMB_VERSION}" --no-audit --no-fund; \
+    if [ -n "$OMB_ENGINES" ]; then \
+      npm install -g $OMB_ENGINES --no-audit --no-fund; \
+    fi; \
+    npm cache clean --force
+
+RUN useradd --create-home --home-dir /data --shell /bin/bash maus
+
+ENV HOME=/data \
+    OMB_DATA_DIR=/data/.openmausbot \
+    OMB_PORT=8799 \
+    OMB_WEBHOOK_PORT=8800 \
+    NODE_ENV=production
+
+VOLUME ["/data"]
+USER maus
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD curl -sf http://127.0.0.1:8799/api/health | grep -q openmausbot || exit 1
+
+ENTRYPOINT ["/usr/bin/tini", "-s", "--"]
+CMD ["sh", "-c", "exec openmausbot serve --port \"$OMB_PORT\" --data-dir \"$OMB_DATA_DIR\" --label \"$OMB_SERVER_NAME\" --public-url \"$OMB_PUBLIC_URL\" --no-pair"]
