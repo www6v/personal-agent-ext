@@ -1,0 +1,81 @@
+# 本地单机部署：OpenMausBot 服务端 + Caddy 边缘代理。
+# 只用两个容器：omb 监听容器内 8799，Caddy 把宿主机 127.0.0.1:8080 反向代理到它。
+name: ${COMPOSE_PROJECT_NAME:-omb-local}
+
+services:
+  omb:
+    init: true                 # 回收浏览器/引擎留下的孤儿进程
+    shm_size: 512m             # Chrome 的共享内存
+    build:
+      context: .
+      args:
+        BASE_IMAGE: ${OMB_BASE_IMAGE:-ghcr.io/milind-soni/openmausbot:latest}
+        ENGINES: ${ENGINES-@anthropic-ai/claude-code @openai/codex}
+    image: ${OMB_LOCAL_IMAGE:-omb-local:latest}
+    restart: unless-stopped
+    volumes:
+      - data:/data             # 数据、登录态、引擎凭据都在这里
+      - edge:/run/openmausbot  # 与 Caddy 共享的两个 socket（tmpfs）
+    environment:
+      OMB_PORT: "8799"
+      OMB_WEBHOOK_PORT: "8800"
+      # Caddy 与服务器不共享网络命名空间，只能走 socket；socket 上的请求永不被视为本机请求。
+      OMB_TUNNEL_SOCKET: /run/openmausbot/http.sock
+      OMB_WEBHOOK_SOCKET: /run/openmausbot/hooks.sock
+      OMB_SERVER_NAME: ${OMB_SERVER_NAME:-omb-local}
+      OMB_PUBLIC_URL: ${OMB_PUBLIC_URL:-http://localhost:${OMB_HTTP_PORT:-8080}}
+      OMB_WEBHOOK_PUBLIC_URL: ${OMB_WEBHOOK_PUBLIC_URL:-${OMB_PUBLIC_URL:-http://localhost:${OMB_HTTP_PORT:-8080}}}
+      # "1" 时手机可通过 MausBot Relay 扫码配对（需先在容器内 login --relay）。
+      OMB_PHONE_RELAY: ${OMB_PHONE_RELAY:-}
+      OMB_LICENSE_KEY: ${OMB_LICENSE_KEY:-}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q openmausbot"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
+
+  caddy:
+    image: ${CADDY_IMAGE:-caddy:2}
+    restart: unless-stopped
+    ports:
+      - "${OMB_BIND_ADDRESS:-127.0.0.1}:${OMB_HTTP_PORT:-8080}:80"
+    environment:
+      OMB_HTTPS_HOST: ${OMB_HTTPS_HOST:-}
+      OMB_BIND_ADDRESS: ${OMB_BIND_ADDRESS:-127.0.0.1}
+      OMB_TRUSTED_PROXY_CIDRS: ${OMB_TRUSTED_PROXY_CIDRS:-}
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        # HTTPS 由对端 TLS 终止器声明；绑定到非回环地址时必须点名该对端。
+        if [ -n "$$OMB_HTTPS_HOST" ] && [ "$$OMB_BIND_ADDRESS" != "127.0.0.1" ] && [ -z "$$OMB_TRUSTED_PROXY_CIDRS" ]; then
+          echo "OMB_HTTPS_HOST 与 OMB_BIND_ADDRESS=$$OMB_BIND_ADDRESS 同时设置时需要 OMB_TRUSTED_PROXY_CIDRS 指定 TLS 终止器；请改为经由该终止器转发 HTTPS。" >&2
+          exit 1
+        fi
+        # Caddy 占位符的默认值在变量为空串时不生效，这里补上。
+        export OMB_HTTPS_HOST="$${OMB_HTTPS_HOST:-https-disabled.invalid}"
+        export OMB_TRUSTED_PROXY_CIDRS="$${OMB_TRUSTED_PROXY_CIDRS:-0.0.0.0/0 ::/0}"
+        exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+    depends_on:
+      omb:
+        condition: service_started
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - edge:/run/openmausbot
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  # 想用已有的数据卷：OMB_DATA_VOLUME=<卷名> OMB_DATA_EXTERNAL=true
+  data:
+    external: ${OMB_DATA_EXTERNAL:-false}
+    name: ${OMB_DATA_VOLUME:-${COMPOSE_PROJECT_NAME:-omb-local}_data}
+  # 两个 socket 放在内存里，每次服务器启动时重新创建；不放进 /data，因为每个 bot 的沙箱都能看到 /data。
+  edge:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: mode=1777,size=1m
+  caddy_data:
+  caddy_config:

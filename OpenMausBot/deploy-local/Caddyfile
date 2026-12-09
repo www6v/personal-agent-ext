@@ -1,0 +1,29 @@
+# 本机边缘代理：Caddy 只监听容器网络的 80，由 compose 映射到宿主机回环地址。
+# 它与 OpenMausBot 通过 /run/openmausbot 下的两个 Unix socket 通信（不经端口），
+# 因此宿主机上除了 OMB_HTTP_PORT 之外没有别的入口。
+:80 {
+	encode zstd gzip
+	handle /hooks/* {
+		reverse_proxy unix//run/openmausbot/hooks.sock
+	}
+	# HTTPS 语义由真正终止 TLS 的对端声明：只有 OMB_TRUSTED_PROXY_CIDRS
+	# 中的来源可以携带 HTTPS 主机名，其他来源一律按明文 HTTP 处理。
+	@trusted_https {
+		host {$OMB_HTTPS_HOST:https-disabled.invalid}
+		remote_ip {$OMB_TRUSTED_PROXY_CIDRS}
+	}
+	handle @trusted_https {
+		reverse_proxy unix//run/openmausbot/http.sock {
+			header_up X-Forwarded-Proto https
+			header_up -Accept-Encoding
+			flush_interval -1
+		}
+	}
+	handle {
+		reverse_proxy unix//run/openmausbot/http.sock {
+			header_up X-Forwarded-Proto http
+			header_up -Accept-Encoding
+			flush_interval -1
+		}
+	}
+}
