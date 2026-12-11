@@ -179,6 +179,11 @@ TLS 超时），因此 `.env` 里用的是 `FLEET_BUILD_MODE=npm`。
 | `pair.sh <slug> [--ttl 24h] [--phone]` | 生成一次性配对链接（只打印在终端） |
 | `trust-ca.sh [--remove] [--export DIR]` | 信任/撤销/导出 Caddy 本地 CA |
 | `uninstall.sh --yes [--purge-data] [--purge-image]` | 卸载 fleet |
+| `claude/install.sh` | 给工作区安装 Claude Code（装进数据目录里的引擎前缀，可固定版本） |
+| `claude/configure.sh` | 配置 Claude Code 认证（API key / base URL / 订阅令牌）并合并 settings.json |
+| `claude/verify.sh` | 检查 Claude Code 安装、指向与认证；`--live` 实测一次请求 |
+| `multi-tenant/add-tenant.sh <slug> [选项]` | 新建租户工作区（独立容器/数据/子域名），可选装好并配置该租户自己的 Claude 终结点 |
+| `multi-tenant/add-user.sh add\|remove\|list <email> [--chat-only] [--tenant slug ...]` | 批量管理登录用户（一个 email 加到多个/全部工作区，立即生效） |
 
 示例：
 
@@ -190,6 +195,87 @@ sudo ./suspend.sh acme
 sudo ./resume.sh acme
 sudo ./delete.sh acme --yes --keep-data
 ```
+
+## 脚本详解（每个 shell 的作用）
+
+所有脚本都 `source lib/common.sh`（读取同一份 `.env`、复用同一套函数），除
+`preflight.sh` 外都以 root 运行（内部 `require_root` 会提示用 `sudo`）。脚本可重复
+执行：目录、网络、容器、注册记录已存在的会跳过或重建，不会清掉工作区数据。
+
+### 公共库（被 source，不单独执行）
+
+| 文件 | 作用 |
+| --- | --- |
+| `lib/common.sh` | 每个入口脚本开头 `source` 它：加载/补全 `.env`（`ensure_env`、`env_get`/`env_set`）、root 检查、注册表封装（`registry`、`workspace_field`、`workspace_slugs`）、`ensure_dirs` 建目录、`write_caddyfile`/`caddy_up`/`caddy_reload` 管理共享 Caddy 容器、`write_site` 生成每个工作区的站点文件、`workspace_up` 重建工作区容器（先 `docker stop -t 30`、清掉数据目录残租约、再 `docker run`）、`wait_health`/`wait_https` 健康检查、`build_image` 按 `FLEET_BUILD_MODE` 拉取或构建镜像、`extract_caddy_ca`/`install_system_ca` 处理本地 CA |
+| `lib/registry.py` | `fleet.json` 注册表的读写（`init`/`get`/`list`/`put`/`set-status`/`set-domain`/`delete`），只存 slug、域名、状态、内存，不含任何密钥 |
+| `Dockerfile.npm` | `FLEET_BUILD_MODE=npm` 时由 `build_image` 使用（不是脚本，不直接执行） |
+
+### 入口脚本
+
+| 脚本 | 阶段 | 作用 |
+| --- | --- | --- |
+| `preflight.sh` | 部署前 | **只读体检，不修改系统，不需要 root**：内核/发行版/架构、Docker 与守护进程、依赖（`curl` `python3` `openssl` `ss`）、sudo 是否可用、80/443 是否被占用、`FLEET_DOMAIN` 与工作区子域的泛解析是否指向本机公网 IP、证书模式（本地 CA / 公共证书）、磁盘余量、镜像将从哪来（已有 / `docker pull` / npm 构建 / source 构建），最后列出将要创建的资源。有阻断项时以非 0 退出。 |
+| `deploy.sh` | 部署 | 一键部署主流程（6 步）：①检查依赖与架构；②准备镜像——本机已有则跳过（`--pull` 强制刷新），否则按 `FLEET_BUILD_MODE` 拉取/构建，并确保 caddy 镜像存在；③建目录、`FLEET_DOMAIN` 为空时自动探测并写回 `.env`、启动共享边缘容器 `omb-fleet-caddy`（挂载站点目录与 socket 根目录）；④初始化注册表 `/etc/openmausbot/fleet.json`；⑤按 `.env` 的 `FLEET_WORKSPACE`/`FLEET_ADMIN`/`FLEET_MEMBERS`/`FLEET_CAP`/`FLEET_MEMORY` 调 `create.sh` 建首个工作区（`--no-workspace` 跳过）；⑥逐个工作区健康检查（容器内 `/api/health` 与 `https://<host>`）；本地 CA 模式下提取 Caddy CA、装进系统信任库、让工作区容器加载 `NODE_EXTRA_CA_CERTS` 并复查。最后打印工作区列表与登录提示。 |
+| `create.sh <slug> <admin-email>` | 部署 / 扩容 | 新建一个工作区：注册表登记（provisioning）→ 建 `/var/lib/openmausbot/<slug>/.openmausbot` 并写种子 `config.json`（管理员、成员、`--cap` 月度额度、`--anthropic-key-file` 工作区专用 key）→ 写实例 env `/etc/openmausbot/instances/<slug>.env`（`OMB_PUBLIC_URL`、端口、可选 SMTP/license）→ `docker run omb-<slug>` 并等 240s 健康 → 写 Caddy 站点、reload、登记 running、等 HTTPS 证书就绪。 |
+| `set-domain.sh <new-domain>` | 换域名 | 把整个 fleet 迁到新域名、保留所有工作区与登录态：改 `.env` 的 `FLEET_DOMAIN`、注册表 domain 与每个工作区的 host、实例 env 的 `OMB_PUBLIC_URL`，重写所有 Caddy 站点，按（新）证书模式重启 Caddy；先等新域名证书签发，再重建运行中的工作区并复查健康与 HTTPS。 |
+| `list.sh` | 日常 | 只读：打印注册表里每个工作区的 slug、登记状态、域名，以及 `docker inspect` 得到的容器状态（running / healthy …）。 |
+| `status.sh` | 日常 | 只读总览：每个工作区一行（登记状态、容器内 `/api/health`、HTTPS 状态码、内存上限、域名）；再列出边缘 Caddy 是否运行、证书模式、Docker 网络、本地 CA 路径/指纹/系统信任状态、镜像、数据与 socket 根目录、磁盘，最后附 Caddy 最近 8 行日志。 |
+| `logs.sh <slug> [-f] [-n N]` | 排障 | `docker logs --tail N`（默认 200）工作区容器日志；`-f` 持续跟随（Ctrl-C 退出）。 |
+| `users.sh <slug> list\|add\|remove <email> [--chat-only]` | 日常 | 通过 `docker exec … openmausbot access` 直接改 `config.json` 的登录名单，立即生效、不用重建容器；`--chat-only` 只给聊天与审批权限。 |
+| `suspend.sh <slug>` | 日常 | 暂停工作区：`docker stop` 容器（数据、实例 env、域名全部保留），注册表置 `suspended`，站点切到暂停页并 reload Caddy（访问返回 503）。 |
+| `resume.sh <slug>` | 日常 | 启动/修复工作区：`workspace_up` 重建容器（先 `docker stop -t 30`、清数据目录残租约），等健康 240s，恢复站点、reload、登记 running。启动失败的工作区修好后也用它重试。 |
+| `delete.sh <slug> --yes [--keep-data]` | 日常 | 删除工作区：删容器、撤 Caddy 站点、删实例 env；默认连数据目录、socket 目录与注册记录一起删。`--keep-data` 只退役（保留数据，status=retained）。必须显式加 `--yes`。 |
+| `pair.sh <slug> [--ttl 24h] [--phone [ios\|android]]` | 登录 | 在容器内执行 `openmausbot pair` 生成一次性配对链接，直接打印到终端；脚本不捕获、不落盘、不进日志。要求工作区 running 且容器内 `/api/health` 正常。 |
+| `upgrade.sh [--dry-run]` | 升级 | 按 `FLEET_BUILD_MODE` 刷新镜像（pull 重新拉取；npm/source 重新构建），然后逐个重建 status=running 的工作区并复查健康与 HTTPS；工作区数据不动。`--dry-run` 只列出会做什么。 |
+| `trust-ca.sh [--remove] [--export DIR]` | 证书 | 仅本地 CA 模式（`FLEET_LOCAL_CERTS=1`）有意义：提取 Caddy 根证书、装进系统信任库（`/usr/local/share/ca-certificates`）、`--export` 把 `root.crt` 复制到指定目录供客户端导入、`--remove` 撤销系统信任；同时重建运行中的工作区，让 Node 通过 `NODE_EXTRA_CA_CERTS` 加载它。公共证书模式下会直接提示没有本地 CA。 |
+| `uninstall.sh --yes [--purge-data] [--purge-image] [--keep-caddy-data]` | 卸载 | 删除所有工作区容器、`omb-fleet-caddy`、`omb-fleet` 网络、Caddy 卷（默认删，`--keep-caddy-data` 保留证书）、系统 CA 信任与 `/etc/openmausbot`；默认保留工作区数据（`--purge-data` 才删），`--purge-image` 删镜像。必须显式加 `--yes`。 |
+
+### Claude Code（`claude/`）
+
+`claude/` 是给工作区装好、配好 Claude Code 的工具包——OpenMausBot 的 Claude 引擎
+（`claudeAgent` driver）就是在工作区里启动 `claude` CLI，CLI 装在
+`<数据目录>/.openmausbot/tools/npm`，登录态与设置在 `<数据目录>/.claude`。
+
+| 脚本 | 阶段 | 作用 |
+| --- | --- | --- |
+| `claude/install.sh [slug ...] [--all] [--version X] [--registry URL] [--force]` | 安装 | 把 `@anthropic-ai/claude-code` 装进工作区数据目录（持久化、随备份），必要时补 `config.json` 的 `instances.claude.config.cli` 并重启 |
+| `claude/configure.sh <slug\|--all> (--api-key-file F \| --oauth-token-file F \| --clear) [--base-url URL]` | 配置 | 写 `config.json` 的 `anthropic.key`/`anthropic.url`（应用注入 `ANTHROPIC_API_KEY`/`ANTHROPIC_BASE_URL`），把 `claude/settings.json` 合并进工作区，默认重启生效 |
+| `claude/verify.sh [slug ...] [--all] [--live]` | 验证 | 检查 CLI 版本、应用指向的路径、认证方式与 settings；`--live` 在容器里真发一次最小请求 |
+
+订阅用户也可以不跑脚本：在浏览器里打开工作区 → Settings → AI → Claude → Sign in，
+登录态同样保存在数据目录。细节见 `claude/README.md`。
+
+### 多租户（`multi-tenant/`）
+
+“加用户”分三层，选错层次是最常见的问题：详见 `multi-tenant/README.md`。
+
+| 层次 | 做法 | 隔离 |
+| --- | --- | --- |
+| 登录用户 | `users.sh <slug> add <email> [--chat-only]`，或 `multi-tenant/add-user.sh` 批量加 | 无（同一工作区共享 bots 与聊天） |
+| 租户工作区 | `multi-tenant/add-tenant.sh <slug> [--admin ... --cap ... --claude-endpoint ...]`（内部调 `create.sh`） | 独立容器、数据、子域名 `https://<slug>.<FLEET_DOMAIN>` |
+| 系统账号 | 本 Docker 版不用；需要时改用 `deploy-local-fleet` | — |
+
+租户登录仍要过“邮件验证码或配对链接”：没有 SMTP 时用 `sudo ./pair.sh <slug>`。
+每个租户的 API key 只存在自己的 `config.json`（600）。
+
+### 部署时实际执行顺序
+
+```
+./preflight.sh                    # 1. 只读预检
+sudo ./deploy.sh                  # 2. 主部署
+  ├─ build_image / docker pull    #    准备工作区镜像
+  ├─ ensure_dirs + caddy_up       #    目录、网络、共享 Caddy
+  ├─ registry init                #    初始化 fleet.json
+  ├─ create.sh demo               #    建首个工作区（内部再调 workspace_up、write_site…）
+  ├─ wait_health / wait_https     #    健康检查
+  └─ extract_caddy_ca …           #    仅本地 CA 模式：信任 CA 并让容器加载
+sudo ./status.sh                  # 3. 复查
+sudo ./pair.sh demo               # 4. 首次登录（一次性链接）
+```
+
+之后新增工作区用 `create.sh`，换域名用 `set-domain.sh`，升级用 `upgrade.sh`，日常
+`list.sh` / `status.sh` / `logs.sh` / `users.sh` / `suspend.sh` / `resume.sh` /
+`delete.sh`，全部读同一份 `.env` 与 `/etc/openmausbot/fleet.json`。
 
 ---
 
