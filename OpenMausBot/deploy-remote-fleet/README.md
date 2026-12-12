@@ -176,7 +176,7 @@ TLS 超时），因此 `.env` 里用的是 `FLEET_BUILD_MODE=npm`。
 | `delete.sh <slug> --yes [--keep-data]` | 删除工作区 |
 | `set-domain.sh <domain>` | 整体换域名（保留工作区与数据，重写注册表/站点/实例 env） |
 | `upgrade.sh [--dry-run]` | 按 `FLEET_BUILD_MODE` 刷新镜像并重建运行中的工作区 |
-| `pair.sh <slug> [--ttl 24h] [--phone]` | 生成一次性配对链接（只打印在终端） |
+| `pair.sh <slug> [--ttl 24h] [--phone]` | 生成一次性配对链接（只打印在终端；默认有效期 3650 天，`--ttl` 可改） |
 | `trust-ca.sh [--remove] [--export DIR]` | 信任/撤销/导出 Caddy 本地 CA |
 | `uninstall.sh --yes [--purge-data] [--purge-image]` | 卸载 fleet |
 | `claude/install.sh` | 给工作区安装 Claude Code（装进数据目录里的引擎前缀，可固定版本） |
@@ -288,10 +288,11 @@ fleet 不是“托管工作区”，默认把**本机回环请求**视为 `owner
 sudo ./pair.sh demo
 ```
 
-命令会把链接打印到你的终端，用浏览器打开即可。链接一次性、默认短时有效。
+命令会把链接打印到你的终端，用浏览器打开即可。链接一次性，默认有效期 3650 天（约 10 年；`--ttl` 可改短）；仍然只能用一次，不要贴进聊天或工单。
 
 - 本脚本不捕获、不写文件、不把链接放进日志；请不要把链接贴到聊天/工单里。
 - `pair.sh` 只对 `running` 的工作区有效；`suspended` 先 `resume.sh`。
+- 默认 3650 天依赖 `FLEET_BUILD_MODE=npm` 构建的镜像（`Dockerfile.npm` 把服务端 24 小时上限放宽到 3650 天）；用官方 `pull` 镜像时仍是 24 小时上限。
 - 远程用户走“邮箱验证码”登录，需要满足其一：
   1. 服务器能访问 OpenMausBot 账号服务；
   2. 在 `.env` 配置 `FLEET_SIGNIN_SMTP_URL`（新建工作区时写入实例 env）。

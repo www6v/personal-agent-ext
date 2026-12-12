@@ -19,7 +19,7 @@
   2. **Claude 订阅登录**：在工作区 UI 里 Settings → AI → Claude → Sign in，
      登录态落在 `/data/.claude`。也可以用 `claude setup-token` 生成的长期令牌
      （写进 `settings.json` 的 `env.CLAUDE_CODE_OAUTH_TOKEN`）。
-  3. **自定义终结点**（第三方 Claude API，例如 MiniMax、DeepSeek、GLM）：在 `config.json` 的
+  3. **自定义终结点**（第三方 Claude API，例如 Agnes、MiniMax、DeepSeek、GLM）：在 `config.json` 的
      `instances` 里加一个独立的 `claudeAgent` 实例（页面上是 Settings → AI → 自定义终结点）。
      它有自己的 `ANTHROPIC_BASE_URL`、token、模型列表和 CLI 配置目录
      （`/data/.openmausbot/providers/<实例 id>`），不碰默认 Claude 账号，也不碰工作区密钥。
@@ -54,14 +54,31 @@ sudo ./claude/configure.sh demo --api-key-file ./anthropic.key
 #    b. Claude 订阅：在工作区 UI → Settings → AI → Claude → Sign in
 #       或者用本机 `claude setup-token` 生成的令牌：
 sudo ./claude/configure.sh demo --oauth-token-file ./claude-token
-#    c. 自定义终结点（MiniMax 国内站，Anthropic 兼容接口）：
+#    c. 自定义终结点（Agnes 国内站，Anthropic 兼容接口）：
 sudo ./claude/configure.sh demo \
-  --endpoint https://api.minimaxi.com/anthropic --api-key-file ./minimax.key \
-  --model MiniMax-M4 --fast-model MiniMax-M3.1-Flash --name MiniMax
+  --endpoint https://apihub.agnes-ai.cn --api-key-file ./agnes.key \
+  --model agnes-2.5-flash --fast-model agnes-2.5-flash --name Agnes
 
 # 3) 验证（--live 会真实发一次 "OK" 请求，用量极小）
 sudo ./claude/verify.sh demo --live
 ```
+
+### Agnes（`apihub`）怎么填
+
+- **用 `.cn` 入口**：`https://apihub.agnes-ai.cn`。`.com` 那个域名
+  （`apihub.agnes-ai.com`）在国内服务器上**不可达**：DNS 被污染（解析到假 IP），
+  直连真实 Cloudflare IP 也会因 SNI 被重置。两边是同一套账号，**key 通用**。
+- 接口是 Anthropic 兼容的：Claude Code 请求 `POST <base>/v1/messages`，
+  token 走 `x-api-key` 或 `Authorization: Bearer`，流式 SSE 正常。
+- 模型 id 从这里查（需要 key）：
+
+  ```bash
+  curl -s -H "Authorization: Bearer $(cat ./agnes.key)" https://apihub.agnes-ai.cn/v1/models
+  ```
+
+  常用的文本模型：`agnes-2.5-flash`、`agnes-3.0-flash`、`agnes-2.5-pro`、`agnes-3.0-pro`。
+  带 `video` / `image` 的是多媒体模型，不能用于聊天。
+- `--endpoint` 填**不带 `/v1`** 的基址（`https://apihub.agnes-ai.cn`）；CLI 自己会拼 `/v1/messages`。
 
 `--api-key-file` 里只放一行 key（`sk-ant-…`、`sk-cp-…`）。不要用 `--api-key` 直接传：会留在
 shell 历史里。脚本只在写入后打印掩码（`sk-ant-…abcd`），完整值不落日志、不回显。
@@ -140,8 +157,9 @@ FLEET_ENGINES=@anthropic-ai/claude-code
 | `install.sh` 里 npm 拉包超时/404 | `--registry https://registry.npmjs.org` 重试；或检查容器出网（npm 代理） |
 | 装完 `claude --version` 仍失败 | npm 漏装平台包：`--force` 重装；仍不行看 `docker logs omb-<slug>` 里的引擎安装错误 |
 | `verify.sh --live` 报 401 / invalid key | key 复制不完整，或用了别人的 base URL；`--clear` 后重配 |
-| 终结点实测报 `model … is no longer available` / `unknown model` | 模型已下线或名字不对：换 `--model`（MiniMax 可用 `MiniMax-M4`、`MiniMax-M3`、`MiniMax-M3.1-Flash`、`MiniMax-M2.7`、`MiniMax-M2.5`） |
-| 实测报 429 / 「Token Plan 用量上限」 | MiniMax 套餐额度用完（配置本身没问题）：升级套餐、买积分或换 key；额度恢复后 `verify.sh --live` 即可通过 |
+| 终结点实测报 `model … is no longer available` / `unknown model` | 模型 id 不对：先 `curl -H "Authorization: Bearer $KEY" https://apihub.agnes-ai.cn/v1/models` 查一遍；Agnes 常用 `agnes-2.5-flash`、`agnes-3.0-flash`、`agnes-2.5-pro`、`agnes-3.0-pro` |
+| 实测报 429 / 「用量上限」 | 供应商额度用完（配置本身没问题）：MiniMax 提示 Token Plan、Agnes 提示额度不足；在对应控制台充值或换 key，额度恢复后 `verify.sh --live` 即可通过 |
+| 终结点域名连不上（curl 超时 / `connection reset`） | 域名被墙或 DNS 污染：Agnes 用 `https://apihub.agnes-ai.cn`（`.com` 不可达，key 通用） |
 | 报 `not logged in` / `Please run /login` | 没配认证：用 `configure.sh`，或在 UI 里登录 |
 | 订阅登录后在容器重建后丢失 | 不会：`/data/.claude` 在数据目录里；若换工作区要重新登录 |
 | 想确认 OpenMausBot 认定的 CLI | `sudo ./claude/verify.sh <slug>` 第一行就是 `config.json` 里的路径 |

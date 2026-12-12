@@ -110,7 +110,11 @@ url=$(node -e 'const fs=require("fs");let c={};try{c=JSON.parse(fs.readFileSync(
 [ -n "$url" ] && export ANTHROPIC_BASE_URL="$url"
 export CLAUDE_CONFIG_DIR=/data/.claude
 cd /data
-timeout "$PROBE_TIMEOUT" "$CLAUDE_BIN" -p "Reply with exactly: OK" --max-turns 1 2>&1
+timeout -k 5 "$PROBE_TIMEOUT" "$CLAUDE_BIN" -p "Reply with exactly: OK" --max-turns 1 > /tmp/omb-claude-probe.txt 2>&1
+rc=$?
+cat /tmp/omb-claude-probe.txt
+rm -f /tmp/omb-claude-probe.txt
+exit $rc
 SH
 }
 
@@ -134,7 +138,11 @@ export CLAUDE_CONFIG_DIR="$EP_DIR"
 mkdir -p "$CLAUDE_CONFIG_DIR"
 cd /data
 if [ -n "$model" ]; then set -- --model "$model"; else set --; fi
-timeout "$PROBE_TIMEOUT" "$CLAUDE_BIN" -p "Reply with exactly: OK" --max-turns 1 "$@" 2>&1
+timeout -k 5 "$PROBE_TIMEOUT" "$CLAUDE_BIN" -p "Reply with exactly: OK" --max-turns 1 "$@" > /tmp/omb-claude-probe.txt 2>&1
+rc=$?
+cat /tmp/omb-claude-probe.txt
+rm -f /tmp/omb-claude-probe.txt
+exit $rc
 SH
 }
 

@@ -43,6 +43,25 @@ RUN set -eux; \
     fi; \
     npm cache clean --force
 
+# 配对码有效期：OpenMausBot 默认把配对码限制在 24 小时内（一次性使用）。
+# 这里把上限改成 3650 天（约 10 年），配合 pair.sh 默认的 --ttl 3650d。
+# 代码在 dist-server 的打包 chunk 里，按确切字符串逐个文件替换。
+RUN set -eux; \
+    app=/usr/local/lib/node_modules/openmausbot; \
+    for f in $(grep -rl 'PAIRING_CODE_MAX_TTL_MS=24\*36e5' "$app/dist-server"); do \
+      sed -i 's/PAIRING_CODE_MAX_TTL_MS=24\*36e5/PAIRING_CODE_MAX_TTL_MS=3650*24*36e5/g' "$f"; \
+    done; \
+    for f in $(grep -rl 'from one minute to 24 hours' "$app/dist-server"); do \
+      sed -i 's/from one minute to 24 hours/from one minute to 3650 days/g' "$f"; \
+    done; \
+    for f in $(grep -rlF 'parseDuration(value(),"--ttl",{min:6e4})' "$app/dist-server"); do \
+      sed -i 's/parseDuration(value(),"--ttl",{min:6e4})/parseDuration(value(),"--ttl",{min:6e4,max:3650*24*36e5})/g' "$f"; \
+    done; \
+    grep -rq 'PAIRING_CODE_MAX_TTL_MS=3650' "$app/dist-server"; \
+    if grep -rq 'PAIRING_CODE_MAX_TTL_MS=24\*36e5' "$app/dist-server"; then \
+      echo "pairing TTL patch left an unpatched file" >&2; exit 1; \
+    fi
+
 RUN useradd --create-home --home-dir /data --shell /bin/bash maus
 
 ENV HOME=/data \

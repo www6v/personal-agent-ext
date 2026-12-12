@@ -9,7 +9,7 @@
 #   --cap USD               每月额度（config.json budgets.monthlyUsd）
 #   --memory 2G             容器内存上限
 #   --brand FILE            品牌 JSON
-#   --claude-endpoint URL   自定义 Claude 终结点（第三方 Anthropic 兼容 API）
+#   --claude-endpoint URL   自定义 Claude 终结点（第三方 Anthropic 兼容 API，如 https://apihub.agnes-ai.cn）
 #   --claude-key-file F     终结点的 API key 文件（600）
 #   --claude-model M        主模型 id
 #   --claude-fast-model M   快速模型 id（可省）
@@ -18,8 +18,8 @@
 # 例：
 #   sudo ./multi-tenant/add-tenant.sh guest1
 #   sudo ./multi-tenant/add-tenant.sh guest1 --cap 20 --memory 2G
-#   sudo ./multi-tenant/add-tenant.sh guest1 --claude-endpoint https://api.minimaxi.com/anthropic \
-#        --claude-key-file /root/mm.key --claude-model MiniMax-M4 --claude-name MiniMax
+#   sudo ./multi-tenant/add-tenant.sh guest1 --claude-endpoint https://apihub.agnes-ai.cn \
+#        --claude-key-file /root/agnes.key --claude-model agnes-2.5-flash --claude-name Agnes
 set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
 require_root "$@"
