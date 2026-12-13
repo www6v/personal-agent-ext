@@ -34,11 +34,11 @@ sudo ./multi-tenant/add-tenant.sh guest2 \
   --admin boss@guest2.example \
   --member ops@guest2.example \
   --cap 20 --memory 2G \
-  --claude-endpoint https://api.minimaxi.com/anthropic \
-  --claude-key-file /root/guest2-mm.key \
-  --claude-model MiniMax-M4 \
-  --claude-fast-model MiniMax-M3.1-Flash \
-  --claude-name MiniMax
+  --claude-endpoint https://apihub.agnes-ai.cn \
+  --claude-key-file /root/guest2-agnes.key \
+  --claude-model agnes-2.5-flash \
+  --claude-fast-model agnes-2.5-flash \
+  --claude-name Agnes
 ```
 
 `add-tenant.sh` 做的事：校验 slug 和参数 → 调 `../create.sh`（注册表登记、写种子
@@ -55,7 +55,7 @@ Claude Code 的自定义终结点 → 最后打印地址、登录命令和验证
 | `--cap USD` | 该租户每月花费上限（`config.json` 的 `budgets.monthlyUsd`） |
 | `--memory 2G` | 容器内存上限（`docker --memory`） |
 | `--brand FILE` | 品牌 JSON，复制到 `brand.json` |
-| `--claude-endpoint URL` | 给该租户配自定义 Claude 终结点（第三方 Anthropic 兼容 API） |
+| `--claude-endpoint URL` | 给该租户配自定义 Claude 终结点（第三方 Anthropic 兼容 API，如 `https://apihub.agnes-ai.cn`） |
 | `--claude-key-file F` | 终结点的 API key 文件（600；不要写进命令行） |
 | `--claude-model M` / `--claude-fast-model M` | 主模型 / 快速模型 |
 | `--claude-name NAME` | 终结点显示名 |
@@ -65,8 +65,8 @@ Claude Code 的自定义终结点 → 最后打印地址、登录命令和验证
 ```bash
 sudo ./create.sh guest1 guest1@openmausbot.local [--member ...] [--cap ...] [--memory ...]
 sudo ./claude/install.sh guest1
-sudo ./claude/configure.sh guest1 --endpoint https://api.minimaxi.com/anthropic \
-  --api-key-file /root/guest1-mm.key --model MiniMax-M4 --fast-model MiniMax-M3.1-Flash --name MiniMax
+sudo ./claude/configure.sh guest1 --endpoint https://apihub.agnes-ai.cn \
+  --api-key-file /root/guest1-agnes.key --model agnes-2.5-flash --fast-model agnes-2.5-flash --name Agnes
 ```
 
 ### 创建后
@@ -86,7 +86,7 @@ sudo ./pair.sh guest1
 sudo ./pair.sh guest2
 ```
 
-把链接发给对应的人；链接一次性、默认短时有效，不要贴进聊天或工单。
+把链接发给对应的人；链接一次性，默认有效期 3650 天（约 10 年，`--ttl` 可改短），不要贴进聊天或工单。
 
 ### 日常运维
 
@@ -152,12 +152,13 @@ sudo ./multi-tenant/add-user.sh list
 
 | 租户 | 地址 | 管理员 | Claude |
 | --- | --- | --- | --- |
-| demo（内部名，域名 personal） | https://personal.buytoken.chat | admin@openmausbot.local | MiniMax 自定义终结点 |
-| guest1 | https://guest1.buytoken.chat | guest1@openmausbot.local | MiniMax 自定义终结点 |
-| guest2 | https://guest2.buytoken.chat | guest2@openmausbot.local | MiniMax 自定义终结点 |
+| demo（内部名，域名 personal） | https://personal.buytoken.chat | admin@openmausbot.local | Agnes 自定义终结点（agnes-2.5-flash） |
+| guest1 | https://guest1.buytoken.chat | guest1@openmausbot.local | Agnes 自定义终结点（agnes-2.5-flash） |
+| guest2 | https://guest2.buytoken.chat | guest2@openmausbot.local | Agnes 自定义终结点（agnes-2.5-flash） |
 
-> 2026-12-11：MiniMax 套餐额度已用完（请求返回 429「Token Plan 用量上限」），
-> demo / guest1 / guest2 的终结点配置本身有效，充值或换 key 后即可恢复。
+> 2026-12-12：Claude 引擎已从 MiniMax 切到 **Agnes**（`https://apihub.agnes-ai.cn`，
+> 模型 `agnes-2.5-flash`）。`apihub.agnes-ai.com` 在国内不可达（DNS 污染 + SNI 封锁），
+> `.cn` 入口与 `.com` 是同一套账号，key 通用。三个工作区都实测通过（Claude Code 返回 OK）。
 
 ## 排错
 
@@ -166,6 +167,6 @@ sudo ./multi-tenant/add-user.sh list
 | `create.sh`：`工作区 ... 已在注册表里` | 先 `./list.sh` 看是不是已存在；删除用 `./delete.sh <slug> --yes` |
 | 新子域 HTTPS 报证书错误 | DNS 泛解析是否生效（`getent hosts <slug>.buytoken.chat`）；`docker logs omb-fleet-caddy --tail 50` |
 | 页面“没有可用的模型提供方” | 该租户还没配 Claude 终结点：`sudo ./claude/configure.sh <slug> --endpoint ...` |
-| 请求报 429 / 「Token Plan 用量上限」 | 该 key 的额度用完：换 key 或升级套餐；配置本身有效，额度恢复即用 |
+| 请求报 429 / 「用量上限」 | 该 key 的额度用完：换 key 或在供应商控制台充值；配置本身有效，额度恢复即用 |
 | 用户收不到验证码 | SMTP 未配置（见上）；先用 `./pair.sh <slug>` |
 | 创建后 240 秒不健康 | `sudo ./logs.sh <slug> -n 100`；常见是磁盘满或数据目录属主不对 |
