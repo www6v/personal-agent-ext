@@ -31,6 +31,25 @@ while IFS= read -r slug; do
 done < <(workspace_slugs)
 
 say ""
+say "== Claude 端点 =="
+claude_rows=0
+while IFS= read -r slug; do
+  [[ -n "$slug" ]] || continue
+  envfile="$FLEET_INSTANCES/$slug.env"
+  [[ -f "$envfile" ]] || continue
+  base="$(sed -n 's/^ANTHROPIC_BASE_URL=//p' "$envfile" | tail -n1)"
+  [[ -n "$base" ]] || continue
+  claude_rows=$((claude_rows + 1))
+  reach="?"
+  if command -v curl >/dev/null 2>&1; then
+    code="$(runuser -u "omb-$slug" -- curl -sS -o /dev/null -w '%{http_code}' --max-time 5 "$base/" 2>/dev/null || true)"
+    [[ -n "$code" && "$code" != 000 ]] && reach="可达 (HTTP $code)" || reach="不可达"
+  fi
+  printf '  %-12s %-32s %s\n' "$slug" "$base" "$reach"
+done < <(workspace_slugs)
+(( claude_rows > 0 )) || say "  （未配置：sudo ./use-local-claude.sh <slug>）"
+
+say ""
 say "== 组件 =="
 say "  caddy              $(systemctl is-active caddy 2>/dev/null || true) $([[ -f "$CADDYFILE" ]] && grep -q 'local_certs' "$CADDYFILE" && echo '(local_certs)' || true)"
 say "  openmausbot-fence  $(systemctl is-active openmausbot-fence.service 2>/dev/null || true)"

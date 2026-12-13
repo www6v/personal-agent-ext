@@ -158,6 +158,7 @@ sudo ./status.sh
 | `delete.sh <slug> --yes [--keep-data]` | 删除工作区 |
 | `upgrade.sh` | 升级 npm 包并重启运行中的工作区 |
 | `pair.sh <slug>` | 生成一次性配对链接（只打印在终端） |
+| `use-local-claude.sh [slug] [--bots]` | 让工作区 Claude Code 走本机已有端点（cc-switch 等），不用登录 |
 | `trust-ca.sh [--remove]` | 信任/撤销 Caddy 本地 CA |
 | `uninstall.sh --yes [...]` | 卸载 fleet |
 
@@ -204,6 +205,50 @@ sudo ./pair.sh demo
   2. 在 `.env` 配置 `FLEET_SIGNIN_SMTP_URL`（部署时会写入该工作区的实例 env）。
 - 修改 `FLEET_SIGNIN_SMTP_URL` 后重跑 `sudo ./deploy.sh`，或手工追加到
   `/etc/openmausbot/instances/<slug>.env` 后 `systemctl restart openmausbot@<slug>`。
+
+---
+
+## 使用本机 Claude Code（cc-switch 等）
+
+如果这台机器上的 Claude Code 已经通过 **cc-switch** 之类的工具配好了
+`ANTHROPIC_BASE_URL`，工作区不用再 `claude auth login`，直接把端点告诉它即可：
+
+```bash
+sudo ./use-local-claude.sh demo              # 只配置端点并重启
+sudo ./use-local-claude.sh demo --bots       # 顺便把机器人切到 claude-opus-5
+sudo ./use-local-claude.sh demo --url http://127.0.0.1:15721 --bots --model claude-sonnet-5
+```
+
+脚本做三件事：
+
+1. 从执行 `sudo` 的用户的 `~/.claude/settings.json` 的 `.env.ANTHROPIC_BASE_URL`
+   读取端点（读不到则用 `http://127.0.0.1:15721`），并用工作区账号试连一次；
+2. 把 `ANTHROPIC_BASE_URL` 和占位符 `ANTHROPIC_AUTH_TOKEN=local-proxy` 写入
+   `/etc/openmausbot/instances/<slug>.env` 并重启服务；
+3. `--bots` 时调用本机 API，把仍在用其他引擎的机器人改成 `claude`。
+
+为什么是复制端点而不是指向用户的配置目录：
+
+- 单元里有 `ProtectHome=yes`，`omb-<slug>` 读不到 `/home/<user>`；
+- Claude Code 只有在 `ANTHROPIC_AUTH_TOKEN` 非空时才认为已登录
+  （`claude auth status` 才会返回 `loggedIn: true`）。cc-switch 的本地代理不校验
+  这个 token，所以用占位符即可；如果换成了会校验鉴权的服务，把真实 token
+  填进 `ANTHROPIC_AUTH_TOKEN`。
+- 隔离用 nftables 只拦工作区自己的回环端口（8810/8811），回环上的其他服务
+  （如 `127.0.0.1:15721`）不受影响。
+
+验证：
+
+```bash
+sudo -u omb-demo env HOME=/var/lib/openmausbot/demo PATH=/usr/local/bin:/usr/bin:/bin \
+  ANTHROPIC_BASE_URL=http://127.0.0.1:15721 ANTHROPIC_AUTH_TOKEN=local-proxy \
+  claude auth status
+# engine-status.json 里 claude 的 snapshot.authenticated 应为 true
+sudo cat /var/lib/openmausbot/demo/.openmausbot/providers/engine-status.json
+```
+
+注意：端点由本机用户态的进程提供（cc-switch 退出就没了）。长期运行请让它常驻，
+或者换成可达的远程端点。
 
 ---
 
