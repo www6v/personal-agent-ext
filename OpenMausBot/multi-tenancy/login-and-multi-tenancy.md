@@ -39,6 +39,7 @@
   - [4.4 Team Cloud：代码里真正的组织多租户层](#44-team-cloud代码里真正的组织多租户层)
   - [4.5 托管工作区：外部门户 + 每请求复核](#45-托管工作区外部门户--每请求复核)
   - [4.6 一张表看清"单租户"与"组织多租户"的差别](#46-一张表看清单租户与组织多租户的差别)
+    - [4.6.1 本仓库已落地的三个部署目录](#461-本仓库已落地的三个部署目录)
 - [5. 与经典多租户 SaaS 的差异](#5-与经典多租户-saas-的差异)
   - [5.1 概念对照](#51-概念对照)
   - [5.2 fail-closed 清单](#52-fail-closed-清单)
@@ -408,6 +409,8 @@ flowchart LR
 | Team Cloud | `OMB_CLOUD_ROLE=team` + `OMB_CLOUD_TEAM_*` | 外部 Admin 签名配对 + 名册复核 | `owner` / `admin` / `member` | 一台 Cloud 机器 = 一个团队 | 是（组织级） |
 | 托管工作区 | 任意 `OMB_ADMIN_*` | 外部门户 `/api/handoff/*` | `admin` / `member` | 一个工作区 = 一个租户 | 是（组织级） |
 
+这四种形态在本仓库（`personal-agent-ext/OpenMausBot/`）里对应哪几个已落地的目录，见 [4.6.1 本仓库已落地的三个部署目录](#461-本仓库已落地的三个部署目录)。
+
 ### 4.2 自托管：单所有者 + 多设备，不是多租户
 
 自托管服务器里，"多人"只体现在三种受限形态：
@@ -626,6 +629,25 @@ sequenceDiagram
 | 数据隔离 | 无（共享） | 单主人 | 按人/部门/受众 | 按人/工作区 |
 | 租户边界 | 无 | 一台个人 Cloud | 一台团队 Cloud | 一个工作区 |
 | 策略/席位 | 无 | 无 | 签名策略 + 分层 + 席位 | 门户 + 本地收窄 |
+| **本仓库对应目录** | [`deploy-local/`](../deploy-local/)（单机）<br>[`deploy-local-fleet/`](../deploy-local-fleet/)（多工作区）<br>[`deploy-remote-fleet/`](../deploy-remote-fleet/)（多工作区 Docker 版） | 无（需云厂商 provision） | 无（需云厂商 provision） | [`deploy-local-hosted/`](../deploy-local-hosted/) |
+
+最后一行是本仓库（`personal-agent-ext/OpenMausBot/`）里**已落地的部署目录**与上表四行的对应关系，展开见 4.6.1。
+
+### 4.6.1 本仓库已落地的三个部署目录
+
+| 目录 | 落在哪一行 | 身份权威 | 角色 | 租户边界 |
+|---|---|---|---|---|
+| [`deploy-local/`](../deploy-local/) | **自托管 OSS**（第 1 行） | 机器主人（loopback）+ 配对码 | `admin` / `client` | 无（单所有者） |
+| [`deploy-local-fleet/`](../deploy-local-fleet/) | **自托管 OSS × N**（第 1 行的多实例版） | 本地 allow-list（邮箱 OTP）+ 配对码 | `admin` / `client`（每个 workspace 各一份） | **有**：每 workspace 一台专属实例（OS 账号 + nftables） |
+| [`deploy-local-hosted/`](../deploy-local-hosted/) | **托管工作区**（第 4 行） | 外部门户 handoff v1（`/connect` → `callback` → `/api/handoff/consume` → 每请求 `check`） | `admin` / `member` | **有**：一个工作区 = 一个租户 |
+
+三点必须说清的边界：
+
+- **My Cloud 与 Team Cloud 本地拿不到**。两者都要求 `OMB_CLOUD_ROLE` / `OMB_CLOUD_MACHINE_ID` / `OMB_CLOUD_ADMIN_URL` / `OMB_CLOUD_BOOTSTRAP_SECRET` 四个变量齐全（`server/cloud-home.ts:20`），且必须由云厂商 `openmaus-cloud` provision 机器与签名配对；本地 compose 没有任何 `OMB_CLOUD_*`。
+- **fleet ≠ Team Cloud**。fleet 提供的是"每租户一台专属实例"的**隔离**（独立 OS 账号、独立端口、独立数据目录、独立子域名、nftables 回环隔离；Docker 版见 `deploy-remote-fleet/`），但**没有组织控制面**：成员靠 `sudo ./users.sh <slug> add|remove <email>` 手工维护 allow-list，没有 Admin 签名、没有 `owner/admin/member` 三角色、没有 5 分钟名册复核、没有 1 小时 Team 会话上限、没有部门/Lead、没有签名策略与席位。它的 README 自己写明："fleet 不会替代 hosted 的账号、计费和 entitlement 校验；它只是把多个 OSS 工作区安全地放在一台机器上。"
+- **fleet 里每个 workspace 的身份模型仍是第 1 行**。`deploy-local-fleet/` 与 `deploy-remote-fleet/` 目录里没有任何 `OMB_ADMIN_*` / `OMB_CLOUD_*`，只有 `OMB_SIGNIN_SMTP_URL` / `OMB_SIGNIN_SMTP_FROM`（`deploy-local-fleet/deploy.sh:238`、`deploy-remote-fleet/create.sh:163`）；登录是邮箱验证码或本机配对，不是门户。
+
+另外提醒一个与本表第 1 行有关的细节：`deploy-local/` 的 Caddy 通过 **Unix socket** 反代（见 1.4），服务器把来自 Caddy 的连接判为 IPC peer → `isProxied()` 为真 → **连宿主机上打开 `http://127.0.0.1:8080` 也不算 loopback owner**，所有人都必须走 `./pair.sh` 的配对链接。它是"自托管 OSS 形态 + 被主动关掉 loopback 捷径"，仍属第 1 行，不是第 4 行的 hosted。
 
 ---
 
